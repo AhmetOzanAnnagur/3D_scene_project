@@ -16,6 +16,7 @@ using namespace glm;
 
 // 3D models
 C3dglModel table;
+C3dglModel vase;
 
 // The View Matrix
 mat4 matrixView;
@@ -40,12 +41,14 @@ bool init()
 
 	// load your 3D models here!
 	if (!table.load("models\\table.obj")) return false;
+	if (!vase.load("models\\vase.obj")) return false;
 
 	// Initialise the View Matrix (initial position of the camera)
-	matrixView = rotate(mat4(1), radians(12.f), vec3(1, 0, 0));
+	// looks down at the scene from a corner of the table
+	matrixView = rotate(mat4(1), radians(24.f), vec3(1, 0, 0));
 	matrixView *= lookAt(
-		vec3(0.0, 5.0, 10.0),
-		vec3(0.0, 5.0, 0.0),
+		vec3(-6.0, 7.5, 7.5),
+		vec3(0.0, 7.5, 0.0),
 		vec3(0.0, 1.0, 0.0));
 
 	// setup the screen background colour
@@ -77,20 +80,59 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
 	table.render(2, m);
 
+	// four chairs - the same model drawn four times, turned around the table
+	// the model already stands at the table and faces it, so the front chair needs no move
+	// the table is longer than it is deep, so the two end chairs are also moved 1 unit outwards
+
+	// chair - front
+	m = matrixView;
+	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
+	table.render(0, m);
+	table.render(1, m);
+
+	// chair - back
+	m = matrixView;
+	m = rotate(m, radians(180.f), vec3(0.0f, 1.0f, 0.0f));
+	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
+	table.render(0, m);
+	table.render(1, m);
+
+	// chair - right end
+	m = matrixView;
+	m = translate(m, vec3(1.0f, 0, 0.0f));
+	m = rotate(m, radians(90.f), vec3(0.0f, 1.0f, 0.0f));
+	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
+	table.render(0, m);
+	table.render(1, m);
+
+	// chair - left end
+	m = matrixView;
+	m = translate(m, vec3(-1.0f, 0, 0.0f));
+	m = rotate(m, radians(-90.f), vec3(0.0f, 1.0f, 0.0f));
+	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
+	table.render(0, m);
+	table.render(1, m);
+
+	// vase - stands on the table top, which is 3.8 units above the floor
+	m = matrixView;
+	m = translate(m, vec3(0.4f, 3.8f, -0.3f));
+	m = scale(m, vec3(0.17f, 0.17f, 0.17f));
+	vase.render(m);
+
 	// setup materials - blue
 	GLfloat rgbaBlue[] = { 0.2f, 0.2f, 0.8f, 1.0f };		// --- DEPRECATED
 	glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, rgbaBlue);	// --- DEPRECATED
 	glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, rgbaBlue);	// --- DEPRECATED
 
-	// teapot
+	// teapot - its origin is in its middle, 0.55 above its base, so y = 3.8 + 0.55
 	m = matrixView;
-	m = translate(m, vec3(15.0f, 0, 0.0f));
-	m = rotate(m, radians(120.f), vec3(0.0f, 1.0f, 0.0f));
+	m = translate(m, vec3(-1.8f, 4.35f, 0.9f));
+	m = rotate(m, radians(-40.f), vec3(0.0f, 1.0f, 0.0f));
 	// the GLUT objects require the Model View Matrix setup
 	glMatrixMode(GL_MODELVIEW);								// --- DEPRECATED
 	glLoadIdentity();										// --- DEPRECATED
 	glMultMatrixf((GLfloat*)&m);							// --- DEPRECATED
-	glutSolidTeapot(2.0);
+	glutSolidTeapot(0.7);
 }
 
 void onRender()
@@ -271,7 +313,7 @@ int main(int argc, char **argv)
 	C3dglLogger::log("Version: {}", (const char*)glGetString(GL_VERSION));
 	C3dglLogger::log("");
 
-	// init light and everything – not a GLUT or callback function!
+	// init light and everything ï¿½ not a GLUT or callback function!
 	if (!init())
 	{
 		C3dglLogger::log("Application failed to initialise\r\n");
