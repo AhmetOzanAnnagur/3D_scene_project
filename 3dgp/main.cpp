@@ -20,7 +20,17 @@ C3dglProgram program;
 // 3D models
 C3dglModel table;
 C3dglModel vase;
-C3dglModel carousel;	// the object riding on the pyramid - TEMPORARY stand-in until a downloaded model is added
+C3dglModel chicken;		// the object riding on the pyramid
+C3dglModel lamp;
+
+// Textures
+GLuint idTexNone;		// plain white - for the objects without a texture
+GLuint idTexWood;		// oak - table and chair frames
+GLuint idTexFabric;		// fabric - chair cushions
+
+// Desk lamps - switched on and off with the keys 1 and 2
+bool lamp1On = true;
+bool lamp2On = true;
 
 // Pyramid - created directly from vertex arrays (Recipe 0, step 5; data from the lecture)
 // base: 8 x 8 square at y = 0, tip at (0, 7, 0)
@@ -75,14 +85,56 @@ bool init()
 	if (!program.link()) return false;
 	if (!program.use(true)) return false;
 
-	// glut additional setup - tells the GLUT teapot which shader inputs take its vertices and normals
+	// glut additional setup - tells the GLUT teapot which shader inputs take its vertices, normals and texture coordinates
 	glutSetVertexAttribCoord3(program.getAttribLocation("aVertex"));
 	glutSetVertexAttribNormal(program.getAttribLocation("aNormal"));
+	glutSetVertexAttribTexCoord2(program.getAttribLocation("aTexCoord"));
 
 	// load your 3D models here! (after the shaders, so the models connect to the shader inputs)
 	if (!table.load("models\\table.obj")) return false;
 	if (!vase.load("models\\vase.obj")) return false;
-	if (!carousel.load("models\\camera.3ds")) return false;	// TEMPORARY stand-in: replace with the downloaded model
+	if (!chicken.load("models\\chicken.obj")) return false;
+	if (!lamp.load("models\\lamp.obj")) return false;
+
+	// Textures
+	C3dglBitmap bm;
+	glActiveTexture(GL_TEXTURE0);
+
+	// oak texture - mipmaps keep it smooth where the model repeats it many times (chair frames, table edges)
+	bm.load("models/oak.bmp", GL_RGBA);
+	if (!bm.getBits()) return false;
+	glGenTextures(1, &idTexWood);
+	glBindTexture(GL_TEXTURE_2D, idTexWood);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, bm.getWidth(), bm.getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, bm.getBits());
+	glGenerateMipmap(GL_TEXTURE_2D);
+
+	// fabric texture
+	bm.load("models/fabric1.png", GL_RGBA);
+	if (!bm.getBits()) return false;
+	glGenTextures(1, &idTexFabric);
+	glBindTexture(GL_TEXTURE_2D, idTexFabric);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, bm.getWidth(), bm.getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, bm.getBits());
+	glGenerateMipmap(GL_TEXTURE_2D);
+
+	// none (simple-white) texture
+	glGenTextures(1, &idTexNone);
+	glBindTexture(GL_TEXTURE_2D, idTexNone);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	BYTE bytes[] = { 255, 255, 255 };
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_BGR, GL_UNSIGNED_BYTE, &bytes);
+
+	// Send the texture info to the shaders
+	program.sendUniform("texture0", 0);
+
+	// Lights - the point lights are set up in renderScene, where the lamps are placed
+	program.sendUniform("lightAmbient.color", vec3(0.1f, 0.1f, 0.1f));			// low ambient light
+	program.sendUniform("lightEmissive.color", vec3(0.0f, 0.0f, 0.0f));			// only the bulbs glow
+	program.sendUniform("lightDir.direction", vec3(1.0f, 0.5f, 1.0f));			// in world coordinates
+	program.sendUniform("lightDir.diffuse", vec3(0.3f, 0.3f, 0.3f));			// dim, so the lamps stand out
 
 	// prepare vertex data
 	glGenBuffers(1, &vertexBuffer);
@@ -116,17 +168,70 @@ bool init()
 	cout << "  QE or PgUp/Dn to move the camera up and down" << endl;
 	cout << "  Shift to speed up your movement" << endl;
 	cout << "  Drag the mouse to look around" << endl;
+	cout << "  1 and 2 to switch the desk lamps on and off" << endl;
 	cout << endl;
 
 	return true;
+}
+
+// sets the material of the next object: the ambient colour is the same as the diffuse colour
+void setMaterial(vec3 color, vec3 specular = vec3(0.0f), float shine = 10.0f)
+{
+	program.sendUniform("materialAmbient", color);
+	program.sendUniform("materialDiffuse", color);
+	program.sendUniform("materialSpecular", specular);
+	program.sendUniform("shininess", shine);
+}
+
+// lamp.obj parts: 0 = base and arm, 1 = shade, 2 = shade top, 3 = lens under the bulb, 4 = bulb, 5 = switch
+void renderLamp(mat4 m, bool on)
+{
+	glBindTexture(GL_TEXTURE_2D, idTexNone);
+
+	// metal parts - dark and shiny
+	setMaterial(vec3(0.15f, 0.15f, 0.17f), vec3(0.9f, 0.9f, 0.9f), 40.0f);
+	for (unsigned i : { 0, 1, 2, 5 })
+		lamp.render(i, m);
+
+	// bulb and its lens - glow (emissive light) when the lamp is on, plain grey when it is off
+	setMaterial(vec3(1.0f, 1.0f, 1.0f));
+	program.sendUniform("lightEmissive.color", on ? vec3(1.0f, 1.0f, 0.85f) : vec3(0.0f));
+	lamp.render(3, m);
+	lamp.render(4, m);
+	program.sendUniform("lightEmissive.color", vec3(0.0f));	// nothing else glows
 }
 
 void renderScene(mat4& matrixView, float time, float deltaTime)
 {
 	mat4 m;
 
-	// table - brown
-	program.sendUniform("material", vec3(0.6f, 0.3f, 0.05f));
+	// the View Matrix is needed by the shaders to place the lights
+	program.sendUniform("matrixView", matrixView);
+
+	// desk lamps - placed first, because their bulbs give the positions of the point lights
+	// these matrices place the lamps in the world (no camera yet); read the transforms from the bottom up
+	mat4 lamp1 = translate(mat4(1), vec3(-2.4f, 3.8f, -1.4f));		// left back corner of the table
+	lamp1 = rotate(lamp1, radians(150.f), vec3(0.0f, 1.0f, 0.0f));	// head turned towards the middle of the table
+	lamp1 = scale(lamp1, vec3(0.022f, 0.022f, 0.022f));
+	mat4 lamp2 = translate(mat4(1), vec3(2.4f, 3.8f, -1.4f));		// right back corner of the table
+	lamp2 = rotate(lamp2, radians(30.f), vec3(0.0f, 1.0f, 0.0f));
+	lamp2 = scale(lamp2, vec3(0.022f, 0.022f, 0.022f));
+
+	// point lights - in the middle of each bulb (part 4 of lamp.obj, measured in the model's own units)
+	vec4 bulb(-32.76f, 68.06f, -0.08f, 1.0f);
+	program.sendUniform("lightPoint1.position", vec3(lamp1 * bulb));
+	program.sendUniform("lightPoint1.diffuse", lamp1On ? vec3(0.5f, 0.5f, 0.5f) : vec3(0.0f));
+	program.sendUniform("lightPoint1.specular", lamp1On ? vec3(1.0f, 1.0f, 1.0f) : vec3(0.0f));
+	program.sendUniform("lightPoint2.position", vec3(lamp2 * bulb));
+	program.sendUniform("lightPoint2.diffuse", lamp2On ? vec3(0.5f, 0.5f, 0.5f) : vec3(0.0f));
+	program.sendUniform("lightPoint2.specular", lamp2On ? vec3(1.0f, 1.0f, 1.0f) : vec3(0.0f));
+
+	renderLamp(matrixView * lamp1, lamp1On);
+	renderLamp(matrixView * lamp2, lamp2On);
+
+	// table - oak texture, a little shiny
+	glBindTexture(GL_TEXTURE_2D, idTexWood);
+	setMaterial(vec3(1.0f, 1.0f, 1.0f), vec3(0.3f, 0.3f, 0.3f), 20.0f);
 	// parts of table.obj: 0 = chair frame, 1 = chair cushions, 2 = table
 	m = matrixView;
 	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
@@ -135,48 +240,38 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 	// four chairs - the same model drawn four times, turned around the table
 	// the model already stands at the table and faces it, so the front chair needs no move
 	// the table is longer than it is deep, so the two end chairs are also moved 1 unit outwards
+	mat4 chairs[4];
+	chairs[0] = scale(matrixView, vec3(0.005f, 0.005f, 0.005f));													// front
+	chairs[1] = scale(rotate(matrixView, radians(180.f), vec3(0.0f, 1.0f, 0.0f)), vec3(0.005f, 0.005f, 0.005f));	// back
+	chairs[2] = translate(matrixView, vec3(1.0f, 0.0f, 0.0f));														// right end
+	chairs[2] = scale(rotate(chairs[2], radians(90.f), vec3(0.0f, 1.0f, 0.0f)), vec3(0.005f, 0.005f, 0.005f));
+	chairs[3] = translate(matrixView, vec3(-1.0f, 0.0f, 0.0f));														// left end
+	chairs[3] = scale(rotate(chairs[3], radians(-90.f), vec3(0.0f, 1.0f, 0.0f)), vec3(0.005f, 0.005f, 0.005f));
 
-	// chairs - grey
-	program.sendUniform("material", vec3(0.6f, 0.6f, 0.6f));
+	// chair frames - oak, like the table
+	glBindTexture(GL_TEXTURE_2D, idTexWood);
+	setMaterial(vec3(1.0f, 1.0f, 1.0f), vec3(0.3f, 0.3f, 0.3f), 20.0f);
+	for (mat4& chair : chairs)
+		table.render(0, chair);
 
-	// chair - front
-	m = matrixView;
-	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
-	table.render(0, m);
-	table.render(1, m);
+	// chair cushions - fabric, not shiny
+	glBindTexture(GL_TEXTURE_2D, idTexFabric);
+	setMaterial(vec3(1.0f, 1.0f, 1.0f));
+	for (mat4& chair : chairs)
+		table.render(1, chair);
 
-	// chair - back
-	m = matrixView;
-	m = rotate(m, radians(180.f), vec3(0.0f, 1.0f, 0.0f));
-	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
-	table.render(0, m);
-	table.render(1, m);
+	// all the other objects have no texture
+	glBindTexture(GL_TEXTURE_2D, idTexNone);
 
-	// chair - right end
-	m = matrixView;
-	m = translate(m, vec3(1.0f, 0, 0.0f));
-	m = rotate(m, radians(90.f), vec3(0.0f, 1.0f, 0.0f));
-	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
-	table.render(0, m);
-	table.render(1, m);
-
-	// chair - left end
-	m = matrixView;
-	m = translate(m, vec3(-1.0f, 0, 0.0f));
-	m = rotate(m, radians(-90.f), vec3(0.0f, 1.0f, 0.0f));
-	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
-	table.render(0, m);
-	table.render(1, m);
-
-	// vase - blue - stands on the table top, which is 3.8 units above the floor
-	program.sendUniform("material", vec3(0.2f, 0.2f, 0.8f));
+	// vase - blue, shiny - stands on the table top, which is 3.8 units above the floor
+	setMaterial(vec3(0.2f, 0.2f, 0.8f), vec3(1.0f, 1.0f, 1.0f), 30.0f);
 	m = matrixView;
 	m = translate(m, vec3(0.4f, 3.8f, -0.3f));
 	m = scale(m, vec3(0.17f, 0.17f, 0.17f));
 	vase.render(m);
 
-	// teapot - green - its origin is in its middle, 0.55 above its base, so y = 3.8 + 0.55
-	program.sendUniform("material", vec3(0.1f, 0.6f, 0.1f));
+	// teapot - green, shiny - its origin is in its middle, 0.55 above its base, so y = 3.8 + 0.55
+	setMaterial(vec3(0.1f, 0.6f, 0.1f), vec3(1.0f, 1.0f, 1.0f), 30.0f);
 	m = matrixView;
 	m = translate(m, vec3(-1.8f, 4.35f, 0.9f));
 	m = rotate(m, radians(-40.f), vec3(0.0f, 1.0f, 0.0f));
@@ -184,12 +279,12 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 	program.sendUniform("matrixModelView", m);
 	glutSolidTeapot(0.7);
 
-	// the pyramid and the carousel object spin together around the pyramid's tip
+	// the pyramid and the chicken spin together around the pyramid's tip
 	float angle = time * 45.f;		// 45 degrees per second
 
 	// pyramid - red - upside down, its tip standing on the table top
 	// read the transforms from the bottom up
-	program.sendUniform("material", vec3(0.8f, 0.1f, 0.1f));
+	setMaterial(vec3(0.8f, 0.1f, 0.1f), vec3(0.5f, 0.5f, 0.5f), 20.0f);
 	m = matrixView;
 	m = translate(m, vec3(2.1f, 3.8f, 0.8f));				// 5th: put the tip on the table top
 	m = rotate(m, radians(angle), vec3(0.0f, 1.0f, 0.0f));	// 4th: spin around the tip
@@ -222,15 +317,15 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 	glDisableVertexAttribArray(attribVertex);
 	glDisableVertexAttribArray(attribNormal);
 
-	// carousel object - yellow - stands on the pyramid's base and spins with it
-	program.sendUniform("material", vec3(0.9f, 0.8f, 0.1f));
+	// chicken - yellow - stands on the pyramid's base and spins with it
+	setMaterial(vec3(0.9f, 0.8f, 0.1f), vec3(0.3f, 0.3f, 0.3f), 20.0f);
 	m = matrixView;
 	m = translate(m, vec3(2.1f, 3.8f, 0.8f));				// same place as the pyramid's tip
 	m = rotate(m, radians(angle), vec3(0.0f, 1.0f, 0.0f));	// same spin
 	m = translate(m, vec3(0.0f, 1.05f, 0.0f));				// up to the base: pyramid height 7 x 0.15 = 1.05
-	m = scale(m, vec3(0.007f, 0.007f, 0.007f));
-	m = translate(m, vec3(0.0f, 60.85f, 0.0f));				// the stand-in's feet are 60.85 below its origin
-	carousel.render(m);
+	m = scale(m, vec3(0.022f, 0.022f, 0.022f));
+	m = translate(m, vec3(-4.4f, 25.4f, 2.4f));				// the middle of the chicken's feet to the origin (model units)
+	chicken.render(m);
 }
 
 void onRender()
@@ -285,6 +380,8 @@ void onKeyDown(unsigned char key, int x, int y)
 	case 'd': _acc.x = -accel; break;
 	case 'e': _acc.y = accel; break;
 	case 'q': _acc.y = -accel; break;
+	case '1': lamp1On = !lamp1On; break;	// switch the left lamp on/off
+	case '2': lamp2On = !lamp2On; break;	// switch the right lamp on/off
 	}
 }
 
