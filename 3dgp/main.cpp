@@ -14,9 +14,31 @@ using namespace std;
 using namespace _3dgl;
 using namespace glm;
 
+// GLSL Program
+C3dglProgram program;
+
 // 3D models
 C3dglModel table;
 C3dglModel vase;
+C3dglModel carousel;	// the object riding on the pyramid - TEMPORARY stand-in until a downloaded model is added
+
+// Pyramid - created directly from vertex arrays (Recipe 0, step 5; data from the lecture)
+// base: 8 x 8 square at y = 0, tip at (0, 7, 0)
+float vertices[] = {
+	-4, 0, -4, 4, 0, -4, 0, 7, 0, -4, 0, 4, 4, 0, 4, 0, 7, 0,
+	-4, 0, -4, -4, 0, 4, 0, 7, 0, 4, 0, -4, 4, 0, 4, 0, 7, 0,
+	-4, 0, -4, -4, 0, 4, 4, 0, -4, 4, 0, 4 };
+float normals[] = {
+	0, 4, -7, 0, 4, -7, 0, 4, -7, 0, 4, 7, 0, 4, 7, 0, 4, 7,
+	-7, 4, 0, -7, 4, 0, -7, 4, 0, 7, 4, 0, 7, 4, 0, 7, 4, 0,
+	0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0 };
+unsigned indices[] = {
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 13, 14, 15 };
+
+// buffers names
+unsigned vertexBuffer = 0;
+unsigned normalBuffer = 0;
+unsigned indexBuffer = 0;
 
 // The View Matrix
 mat4 matrixView;
@@ -31,17 +53,51 @@ bool init()
 {
 	// rendering states
 	glEnable(GL_DEPTH_TEST);	// depth test is necessary for most 3D scenes
-	glEnable(GL_NORMALIZE);		// normalization is needed by AssImp library models
-	glShadeModel(GL_SMOOTH);	// smooth shading mode is the default one; try GL_FLAT here!
 	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);	// this is the default one; try GL_LINE!
+	// glEnable(GL_NORMALIZE), glShadeModel and the fixed lighting were removed (deprecated):
+	// the vertex shader now normalises the normals and calculates the light itself
 
-	// setup lighting
-	glEnable(GL_LIGHTING);									// --- DEPRECATED
-	glEnable(GL_LIGHT0);									// --- DEPRECATED
+	// Initialise Shaders
+	C3dglShader vertexShader;
+	C3dglShader fragmentShader;
 
-	// load your 3D models here!
+	if (!vertexShader.create(GL_VERTEX_SHADER)) return false;
+	if (!vertexShader.loadFromFile("shaders/basic.vert")) return false;
+	if (!vertexShader.compile()) return false;
+
+	if (!fragmentShader.create(GL_FRAGMENT_SHADER)) return false;
+	if (!fragmentShader.loadFromFile("shaders/basic.frag")) return false;
+	if (!fragmentShader.compile()) return false;
+
+	if (!program.create()) return false;
+	if (!program.attach(vertexShader)) return false;
+	if (!program.attach(fragmentShader)) return false;
+	if (!program.link()) return false;
+	if (!program.use(true)) return false;
+
+	// glut additional setup - tells the GLUT teapot which shader inputs take its vertices and normals
+	glutSetVertexAttribCoord3(program.getAttribLocation("aVertex"));
+	glutSetVertexAttribNormal(program.getAttribLocation("aNormal"));
+
+	// load your 3D models here! (after the shaders, so the models connect to the shader inputs)
 	if (!table.load("models\\table.obj")) return false;
 	if (!vase.load("models\\vase.obj")) return false;
+	if (!carousel.load("models\\camera.3ds")) return false;	// TEMPORARY stand-in: replace with the downloaded model
+
+	// prepare vertex data
+	glGenBuffers(1, &vertexBuffer);
+	glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+
+	// prepare normal data
+	glGenBuffers(1, &normalBuffer);
+	glBindBuffer(GL_ARRAY_BUFFER, normalBuffer);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(normals), normals, GL_STATIC_DRAW);
+
+	// prepare indices array
+	glGenBuffers(1, &indexBuffer);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
 
 	// Initialise the View Matrix (initial position of the camera)
 	// looks down at the scene from a corner of the table
@@ -69,12 +125,8 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 {
 	mat4 m;
 
-	// setup materials - grey
-	GLfloat rgbaGrey[] = { 0.6f, 0.6f, 0.6f, 1.0f };		// --- DEPRECATED
-	glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, rgbaGrey);	// --- DEPRECATED
-	glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, rgbaGrey);	// --- DEPRECATED
-
-	// table
+	// table - brown
+	program.sendUniform("material", vec3(0.6f, 0.3f, 0.05f));
 	// parts of table.obj: 0 = chair frame, 1 = chair cushions, 2 = table
 	m = matrixView;
 	m = scale(m, vec3(0.005f, 0.005f, 0.005f));
@@ -83,6 +135,9 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 	// four chairs - the same model drawn four times, turned around the table
 	// the model already stands at the table and faces it, so the front chair needs no move
 	// the table is longer than it is deep, so the two end chairs are also moved 1 unit outwards
+
+	// chairs - grey
+	program.sendUniform("material", vec3(0.6f, 0.6f, 0.6f));
 
 	// chair - front
 	m = matrixView;
@@ -113,26 +168,69 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 	table.render(0, m);
 	table.render(1, m);
 
-	// vase - stands on the table top, which is 3.8 units above the floor
+	// vase - blue - stands on the table top, which is 3.8 units above the floor
+	program.sendUniform("material", vec3(0.2f, 0.2f, 0.8f));
 	m = matrixView;
 	m = translate(m, vec3(0.4f, 3.8f, -0.3f));
 	m = scale(m, vec3(0.17f, 0.17f, 0.17f));
 	vase.render(m);
 
-	// setup materials - blue
-	GLfloat rgbaBlue[] = { 0.2f, 0.2f, 0.8f, 1.0f };		// --- DEPRECATED
-	glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, rgbaBlue);	// --- DEPRECATED
-	glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, rgbaBlue);	// --- DEPRECATED
-
-	// teapot - its origin is in its middle, 0.55 above its base, so y = 3.8 + 0.55
+	// teapot - green - its origin is in its middle, 0.55 above its base, so y = 3.8 + 0.55
+	program.sendUniform("material", vec3(0.1f, 0.6f, 0.1f));
 	m = matrixView;
 	m = translate(m, vec3(-1.8f, 4.35f, 0.9f));
 	m = rotate(m, radians(-40.f), vec3(0.0f, 1.0f, 0.0f));
-	// the GLUT objects require the Model View Matrix setup
-	glMatrixMode(GL_MODELVIEW);								// --- DEPRECATED
-	glLoadIdentity();										// --- DEPRECATED
-	glMultMatrixf((GLfloat*)&m);							// --- DEPRECATED
+	// the GLUT objects require the Model View Matrix setup - sent to the shader before rendering
+	program.sendUniform("matrixModelView", m);
 	glutSolidTeapot(0.7);
+
+	// the pyramid and the carousel object spin together around the pyramid's tip
+	float angle = time * 45.f;		// 45 degrees per second
+
+	// pyramid - red - upside down, its tip standing on the table top
+	// read the transforms from the bottom up
+	program.sendUniform("material", vec3(0.8f, 0.1f, 0.1f));
+	m = matrixView;
+	m = translate(m, vec3(2.1f, 3.8f, 0.8f));				// 5th: put the tip on the table top
+	m = rotate(m, radians(angle), vec3(0.0f, 1.0f, 0.0f));	// 4th: spin around the tip
+	m = rotate(m, radians(180.f), vec3(1.0f, 0.0f, 0.0f));	// 3rd: turn it upside down
+	m = scale(m, vec3(0.15f, 0.15f, 0.15f));				// 2nd: make it smaller
+	m = translate(m, vec3(0.0f, -7.0f, 0.0f));				// 1st: move the tip (0, 7, 0) to the origin
+	program.sendUniform("matrixModelView", m);
+
+	// Get Attribute Locations
+	GLuint attribVertex = program.getAttribLocation("aVertex");
+	GLuint attribNormal = program.getAttribLocation("aNormal");
+
+	// Enable vertex attribute arrays
+	glEnableVertexAttribArray(attribVertex);
+	glEnableVertexAttribArray(attribNormal);
+
+	// Bind (activate) the vertex buffer and set the pointer to it
+	glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
+	glVertexAttribPointer(attribVertex, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+	// Bind (activate) the normal buffer and set the pointer to it
+	glBindBuffer(GL_ARRAY_BUFFER, normalBuffer);
+	glVertexAttribPointer(attribNormal, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+	// Draw triangles - using index buffer
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
+	glDrawElements(GL_TRIANGLES, 18, GL_UNSIGNED_INT, 0);
+
+	// Disable arrays
+	glDisableVertexAttribArray(attribVertex);
+	glDisableVertexAttribArray(attribNormal);
+
+	// carousel object - yellow - stands on the pyramid's base and spins with it
+	program.sendUniform("material", vec3(0.9f, 0.8f, 0.1f));
+	m = matrixView;
+	m = translate(m, vec3(2.1f, 3.8f, 0.8f));				// same place as the pyramid's tip
+	m = rotate(m, radians(angle), vec3(0.0f, 1.0f, 0.0f));	// same spin
+	m = translate(m, vec3(0.0f, 1.05f, 0.0f));				// up to the base: pyramid height 7 x 0.15 = 1.05
+	m = scale(m, vec3(0.007f, 0.007f, 0.007f));
+	m = translate(m, vec3(0.0f, 60.85f, 0.0f));				// the stand-in's feet are 60.85 below its origin
+	carousel.render(m);
 }
 
 void onRender()
@@ -173,9 +271,7 @@ void onReshape(int w, int h)
 	mat4 matrixProjection = perspective(radians(_fov), ratio, 0.02f, 1000.f);
 
 	// Setup the Projection Matrix
-	glMatrixMode(GL_PROJECTION);							// --- DEPRECATED
-	glLoadIdentity();										// --- DEPRECATED
-	glMultMatrixf((GLfloat*)&matrixProjection);				// --- DEPRECATED
+	program.sendUniform("matrixProjection", matrixProjection);
 }
 
 // Handle WASDQE keys
