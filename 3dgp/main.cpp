@@ -31,6 +31,7 @@ GLuint idTexFabric;		// fabric - chair cushions
 // Desk lamps - switched on and off with the keys 1 and 2
 bool lamp1On = true;
 bool lamp2On = true;
+float lampPower = 1.0f;	// brightness of both lamps - changed with the + and - keys (0 = dark, 2 = double)
 
 // Pyramid - created directly from vertex arrays (Recipe 0, step 5; data from the lecture)
 // base: 8 x 8 square at y = 0, tip at (0, 7, 0)
@@ -169,6 +170,7 @@ bool init()
 	cout << "  Shift to speed up your movement" << endl;
 	cout << "  Drag the mouse to look around" << endl;
 	cout << "  1 and 2 to switch the desk lamps on and off" << endl;
+	cout << "  + and - to make the lamps brighter or dimmer" << endl;
 	cout << endl;
 
 	return true;
@@ -195,7 +197,7 @@ void renderLamp(mat4 m, bool on)
 
 	// bulb and its lens - glow (emissive light) when the lamp is on, plain grey when it is off
 	setMaterial(vec3(1.0f, 1.0f, 1.0f));
-	program.sendUniform("lightEmissive.color", on ? vec3(1.0f, 1.0f, 0.85f) : vec3(0.0f));
+	program.sendUniform("lightEmissive.color", on ? vec3(1.0f, 1.0f, 1.0f) : vec3(0.0f));	// white glow
 	lamp.render(3, m);
 	lamp.render(4, m);
 	program.sendUniform("lightEmissive.color", vec3(0.0f));	// nothing else glows
@@ -219,12 +221,13 @@ void renderScene(mat4& matrixView, float time, float deltaTime)
 
 	// point lights - in the middle of each bulb (part 4 of lamp.obj, measured in the model's own units)
 	vec4 bulb(-32.76f, 68.06f, -0.08f, 1.0f);
+	vec3 warm = vec3(1.0f, 0.8f, 0.4f) * lampPower;		// warm yellow light, made brighter or dimmer with + and -
 	program.sendUniform("lightPoint1.position", vec3(lamp1 * bulb));
-	program.sendUniform("lightPoint1.diffuse", lamp1On ? vec3(0.5f, 0.5f, 0.5f) : vec3(0.0f));
-	program.sendUniform("lightPoint1.specular", lamp1On ? vec3(1.0f, 1.0f, 1.0f) : vec3(0.0f));
+	program.sendUniform("lightPoint1.diffuse", lamp1On ? warm * 0.5f : vec3(0.0f));
+	program.sendUniform("lightPoint1.specular", lamp1On ? warm : vec3(0.0f));
 	program.sendUniform("lightPoint2.position", vec3(lamp2 * bulb));
-	program.sendUniform("lightPoint2.diffuse", lamp2On ? vec3(0.5f, 0.5f, 0.5f) : vec3(0.0f));
-	program.sendUniform("lightPoint2.specular", lamp2On ? vec3(1.0f, 1.0f, 1.0f) : vec3(0.0f));
+	program.sendUniform("lightPoint2.diffuse", lamp2On ? warm * 0.5f : vec3(0.0f));
+	program.sendUniform("lightPoint2.specular", lamp2On ? warm : vec3(0.0f));
 
 	renderLamp(matrixView * lamp1, lamp1On);
 	renderLamp(matrixView * lamp2, lamp2On);
@@ -382,6 +385,8 @@ void onKeyDown(unsigned char key, int x, int y)
 	case 'q': _acc.y = -accel; break;
 	case '1': lamp1On = !lamp1On; break;	// switch the left lamp on/off
 	case '2': lamp2On = !lamp2On; break;	// switch the right lamp on/off
+	case '+': lampPower = glm::clamp(lampPower + 0.1f, 0.0f, 2.0f); break;	// brighter
+	case '-': lampPower = glm::clamp(lampPower - 0.1f, 0.0f, 2.0f); break;	// dimmer
 	}
 }
 
